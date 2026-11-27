@@ -1,17 +1,10 @@
-"""Writes a World of Horror `save.ito` with all unlocks set the way the game itself saves them.
-
-The save is a plain-text INI `%LOCALAPPDATA%\\wohgame\\save.ito` (scr_systemload -> scr_openini("save.ito") -> ini_read_*).
-Saved values (see pipeline/README.md, "Save file"):
-- [achievement]: each cell stores its own 4-digit code, which endgame_check_achievements writes when a run ends ("yes" is only the
-  current-run marker; the unlock checks compare against the code). The save_codes stage produces this table: 121 "row,col" cells + simple keys 1..26.
-- [pantheon]: 001..005 store the codes endgame_check_pantheon writes.
-- [events], [enemies], [mysteries]: the game stores the string "yes".
-Everything else in an existing file ([options], [town], [city], [challenges], ...) is kept as is.
+"""Writes a `save.ito` with everything unlocked, as the game saves it (pipeline/README.md, "Save file").
 
     woh.py save [existing save.ito] <output file>
     python -I pipeline/act/save_cheat.py <save_codes.json> <save_keys.json> [existing save.ito] <output file>
 
-The key lists come from the analyzed build (the save_keys stage), except the [events] counter: recheck it after a game update (pipeline/README.md, "Save file").
+Sets [achievement] and [pantheon] 001..005 to their codes and [events], [enemies], [mysteries] to "yes"; the rest of an existing
+file is kept. Recheck EVENT_COUNT after a game update.
 """
 
 import json

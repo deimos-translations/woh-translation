@@ -8,25 +8,25 @@ Usage:
     uv run woh.py [--game DIRECTORY] [--force STAGE,STAGE] <command> [arguments]
 
 Commands (each runs everything it needs):
-    build [--no-exe] [--no-text] [--no-sprites] [--skip-hashes] [--bundle [--profile PROFILE] [--windows | --linux]]
-                            writes language/engLanguage/*.jn, data.win and worldofhorror.exe to output/; refuses to write if the exe, or the
-                            source frames and fonts of the translated images, changed since their hashes were recorded in hashes.txt
-                            (a successful build records the new ones); --skip-hashes skips that check and records nothing (for another game version, e.g. GOG); each --no-* skips its part; copies the changelog (the root file
-                            whose name ends with "СПИСОК ИЗМЕНЕНИЙ") to output/; --bundle writes <version>.zip in the root: the wohrus installer (built from installer/ with cargo; it holds patches against the game's files), the changelog, the instructions text and THIRD-PARTY-NOTICE.md,
-                            the version being the text before the first space of the changelog's name;
-                            the installer is built with the cargo profile PROFILE (default release) for Windows (--windows, the default; cross-compiled on Linux)
-                            or Linux (--linux, not on Windows); --windows and --linux need --bundle
-    sync                   update the tracked translation documents from the game (the only command that writes to tracked files);
-                            exe_strings.txt is not changed: new exe texts go to the exe_strings_candidates.txt report in the build cache
-    hashes                 accept the current game files: record their hashes in hashes.txt (after a game update, once the translations of the changed files are checked)
-    extract                dump sprites and font atlases to img/source/
-    ocr                    look for text in sprites
-    save [INPUT] OUTPUT    generate a save with everything unlocked
-    check                  run the checks
-    list                   print the available commands
+    build                   write the language files, data.win and worldofhorror.exe to output/ with the changelog; refuses if a
+                            translated game file changed since hashes.txt recorded it
+        --replace-english   translate over English instead of adding the language of translation/language.toml
+        --no-exe, --no-text, --no-sprites
+                            skip that part
+        --skip-hashes       neither check nor record hashes.txt (another game version, e.g. GOG)
+        --bundle            also write <version>.zip (installer, changelog, instructions, notices) to the root
+        --profile PROFILE   cargo profile of the installer (default dev)
+        --windows, --linux  installer platform (default: this one; --linux not on Windows); need --bundle
+    sync                    update translation/*.txt from the game; new exe texts go to exe_strings_candidates.txt in the build cache
+    hashes                  record the current game files in hashes.txt (after checking the translations of changed files)
+    extract                 dump sprites and font atlases to img/source/
+    ocr                     look for text in sprites
+    save [INPUT] OUTPUT     generate a save with everything unlocked
+    check                   run the checks
+    list                    print the available commands
 
-Game files are taken from the default Steam folder; use --game for another directory. Tools are looked up on PATH: analyzeHeadless (Ghidra; or set GHIDRA_HEADLESS; on Linux also support/analyzeHeadless beside the `ghidra` launcher), java (or set WOH_GHIDRA_JAVA as JAVA_HOME for Ghidra), UndertaleModCli (or set UTMT_CLI). On Linux, UndertaleModCli.exe on PATH runs through `wine cmd`.
-Clang and uv are taken from PATH.
+The game is taken from the default Steam folder (--game for another). Tools: analyzeHeadless (PATH or GHIDRA_HEADLESS), java (PATH or
+WOH_GHIDRA_JAVA as JAVA_HOME), UndertaleModCli (PATH or UTMT_CLI; a .exe runs through wine on Linux), clang and uv (PATH).
 """
 
 import argparse
@@ -105,7 +105,8 @@ game = None  # the game folder
 skipped = set()  # build parts left out by --no-exe, --no-text, --no-sprites
 skip_hashes = False  # with build: no hashes.txt check and no recording of hashes
 bundle = False  # with build: pack the installer
-cargo_profile = "release"  # cargo profile of the installer
+replace_english = False  # with build: translate over English instead of adding a language
+cargo_profile = "dev"  # cargo profile of the installer
 cargo_target = None  # cargo --target of the installer; None: the host
 command_args = []
 
@@ -326,6 +327,17 @@ def draw_hooks():
     run_ghidra("FindDrawHooks.java", "out/draw_hooks.tsv")
 
 
+@stage(
+    "language-sites",
+    "re",
+    "out/language_sites.tsv",
+    needs=("ghidra-import", "helpers"),
+    inputs=(REVERSE / "FindLanguageSites.java",),
+)
+def language_sites():
+    run_ghidra("FindLanguageSites.java", "out/language_sites.tsv")
+
+
 @stage("pool-strings", "re", "out/pool_strings.tsv", needs=("ghidra-import",))
 def pool_strings():
     import slotstrings
@@ -429,7 +441,13 @@ def decomp_save():
 # ---------------------------------------------------------------- step 2: artifacts
 
 
-@stage("hook", "gen", "out/hook.bin", "out/hook.json")
+@stage(
+    "hook",
+    "gen",
+    "out/hook.bin",
+    "out/hook.json",
+    inputs=(GENERATE / "hook" / "hook.s",),
+)
 def hook():
     run_python(GENERATE / "hook" / "build.py", "out")
 
@@ -561,12 +579,16 @@ def ocr_text():
 @stage("exe", "act", needs=("patch-sites", "draw-hooks", "hook"))
 def exe():
     command = [sys.executable, "-I", ACT / "patch.py", "--game", game]
+    if replace_english:
+        command.append("--replace-english")
+    else:
+        build("language-sites")
     with pathlib.Path(common.TRANSLATION / "exe_strings.txt").open(
         encoding="utf-8"
     ) as file:
         if any(
             common.parse_entry(line.rstrip("\n"))[0] for line in file
-        ):  # marked entries are checked against usage.tsv and repointed via refs.tsv
+        ):  # marked entries are checked against usage.tsv; refs.tsv shows the loads their swap misses
             build("string-refs")
             build("usage")
     run_shown(*command)
@@ -581,6 +603,7 @@ def text():
         "apply",
         "--source",
         game / common.LANGUAGE,
+        *(("--replace-english",) if replace_english else ()),
     )
 
 
@@ -675,11 +698,12 @@ def make_bundle(version, changelog_file):
         *(("--target", cargo_target) if cargo_target else ()),
         cwd=ROOT / "installer",
     )
-    host_release = ROOT / "installer" / "target" / cargo_profile
+    folder = "debug" if cargo_profile == "dev" else cargo_profile  # cargo's directory of the dev profile
+    host_release = ROOT / "installer" / "target" / folder
     release = ROOT / "installer" / "target"
     if cargo_target:
         release /= cargo_target
-    release /= cargo_profile
+    release /= folder
     with tempfile.TemporaryDirectory() as tmp:
         installer = pathlib.Path(tmp) / f"wohrus{target_suffix}"
         notice = pathlib.Path(tmp) / "THIRD-PARTY-NOTICE.md"
@@ -712,7 +736,7 @@ def make_bundle(version, changelog_file):
             "--out",
             installer,
         )
-        out = ROOT / f"{version}.zip"
+        out = ROOT / f"{version}{'-eng' if replace_english else ''}.zip"
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.write(installer, installer.name)
             archive.write(changelog_file, changelog_file.name)
@@ -882,6 +906,8 @@ def check():
             common.TRANSLATION / "exe_strings.txt",
             "out/draw_hooks.tsv",
             "out/hook.json",
+            "out/language_sites.tsv",
+            "out/patch_sites.tsv",
         )
 
 
@@ -889,7 +915,7 @@ COMMANDS = ["build", "sync", "hashes", "extract", "ocr", "save", "check"]
 
 
 def main():
-    global game, skipped, bundle, skip_hashes, cargo_profile, cargo_target, command_args, CACHE
+    global game, skipped, bundle, replace_english, skip_hashes, cargo_profile, cargo_target, command_args, CACHE
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -898,6 +924,11 @@ def main():
         "--force",
         default="",
         help="comma-separated stages to rerun even if their outputs exist",
+    )
+    parser.add_argument(
+        "--replace-english",
+        action="store_true",
+        help="with build: translate over English instead of adding a language to the game",
     )
     parser.add_argument(
         "--no-exe",
@@ -931,7 +962,7 @@ def main():
     platform.add_argument(
         "--windows",
         action="store_true",
-        help="with --bundle: build the installer for Windows (the default; cross-compiled when run on Linux)",
+        help="with --bundle: build the installer for Windows (cross-compiled when run on Linux; the default is this machine's platform)",
     )
     platform.add_argument(
         "--linux",
@@ -967,9 +998,10 @@ def main():
     if arguments.linux and sys.platform == "win32":
         sys.exit("--linux is not supported on Windows")
     bundle = arguments.bundle
+    replace_english = arguments.replace_english
     skip_hashes = arguments.skip_hashes
     cargo_profile = arguments.profile
-    cargo_target = None if arguments.linux or sys.platform == "win32" else "x86_64-pc-windows-gnullvm"
+    cargo_target = "x86_64-pc-windows-gnullvm" if arguments.windows and sys.platform != "win32" else None
 
     game = common.game_dir(arguments.game).resolve()
     common.require_pristine_game(game)

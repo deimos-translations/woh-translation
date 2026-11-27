@@ -1,15 +1,13 @@
-"""Builds targets.tsv (every copy of every translatable string referenced by code) for the analyzed build.
+"""Builds targets.tsv (every code-referenced copy of every translatable string) for the analyzed build.
 
 Usage: python -I pipeline/generate/make_targets.py <pool_strings.tsv> <exe_strings.txt> <patch_sites.tsv> <targets.tsv>
 
-pool_strings.tsv is made by ExportPoolStrings.java: every address of the game's string pool that code references, with the text found there.
-Only referenced addresses matter; a referenced address counts as a copy even if it has no NUL before it (it follows
-binary data) or if it points into the middle of a longer literal. A byte-wise search finds neither case reliably.
+pool_strings.tsv (ExportPoolStrings.java) is code-reference driven: it also finds copies a byte search misses (after binary data or
+inside a longer literal).
 
-Translatable texts: the sources from the translation document, plus every short all-caps token (`PREP`, `S.ATK`, `MAGIC`, ...) and
-quoted all-caps name (`'HAPPY LEMON'`) and every text of several English words (`Logging in... DONE`, `current weather: `;
-without `_`, `[`, `gml_` and backslash), except the damage-type keys and label strings that patch.py handles itself. Output lines:
-`<hex VA>\t<escaped text>`, with the text written as in the document (common.escape): CRLF as `\\n`, bare LF as `\\l`, `\\r`, `\\\\` and `\\t`. Texts with no code references are reported.
+Translatable: the document's sources plus every other referenced text except `gml_*` and asset names, texts without a letter,
+invalid UTF-8, texts containing "debug", and the damage keys and labels patch.py handles itself.
+Output: `<hex VA>\t<text escaped as in the document>`. Document texts without a code reference are reported.
 """
 
 import collections
@@ -23,20 +21,20 @@ sys.path.insert(
 from common import LABEL_KEYS, escape, parse_entry, unescape, unescape_pool
 
 
-def is_label_like(text):
-    """Short ALL-CAPS tokens (action codes, item categories, tags) and quoted ALL-CAPS names."""
-    return bool(
-        re.fullmatch(r"[A-Z][A-Z0-9.'\-]+", text)
-        or re.fullmatch(r"'[A-Z][A-Z .]+'", text)
-    )
+# Names of in-game assets (objects, events, items, spells, cards, quests) that code looks up by name; not displayed text.
+ASSET_PREFIX = re.compile(r"(?:enm_|nenm_|fol_|o_|evt_|itm_|spl_|stat_|card_|cardgod_|treat_|ending_|upg_|q\d{3}_)")
 
 
-def is_english_text(text):
-    """Multi-word English text (UI lines, messages). Identifiers, debug tags and code fragments are left out."""
+def is_addable(text):
+    """Engine symbol names (`gml_*`), in-game asset names, texts without any letter (digits, symbols only), texts
+    with a replacement character (bytes that are not valid UTF-8, decoded by ExportPoolStrings.java) and debug texts
+    (containing "debug", any case) are left out."""
     return (
-        bool(re.search(r"[A-Za-z]{3,}", text))
-        and " " in text
-        and not any(mark in text for mark in ("_", "[", "gml_", "\\"))
+        not text.startswith("gml_")
+        and not ASSET_PREFIX.match(text)
+        and "�" not in text
+        and "debug" not in text.lower()
+        and bool(re.search(r"[^\W\d_]", text))
     )
 
 
@@ -68,11 +66,7 @@ def main(pool_path, document_path, patch_sites_path, targets_path):
 
     added = []
     for _va, text in pool:
-        if (
-            text not in wanted
-            and text not in excluded
-            and (is_label_like(text) or is_english_text(text))
-        ):
+        if text not in wanted and text not in excluded and is_addable(text):
             wanted[text] = None
             added.append(text)
 
@@ -87,7 +81,7 @@ def main(pool_path, document_path, patch_sites_path, targets_path):
 
     missing = [text for text in wanted if not copies[text]]
     print(
-        f"{len(wanted) - len(missing)} texts with code-referenced copies, {len(lines)} copies, {len(added)} added by the caps and English-text rules"
+        f"{len(wanted) - len(missing)} texts with code-referenced copies, {len(lines)} copies, {len(added)} added from code references"
     )
     for text in missing:
         print(f"  no code reference: {text!a}")

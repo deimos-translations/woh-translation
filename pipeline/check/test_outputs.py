@@ -41,6 +41,18 @@ class NoChangeGuardTest(unittest.TestCase):
             self.assertEqual(dst.read_bytes(), src.read_bytes())
 
 
+class AddedLanguageTest(unittest.TestCase):
+    def test_reads_a_free_or_stub_folder_and_rejects_others(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = pathlib.Path(tmp) / "language.toml"
+            config.write_text("name = 'X'\nfolder = 'turLanguage'", encoding="utf-8")
+            self.assertEqual(common.added_language(config), ("X", pathlib.PurePosixPath("language/turLanguage")))
+            for folder in ("EngLanguage", "polLanguage", "../x", ""):
+                with self.subTest(folder=folder):
+                    config.write_text(f"name = 'X'\nfolder = '{folder}'", encoding="utf-8")
+                    self.assertRaises(SystemExit, common.added_language, config)
+
+
 class TranslationRoundTripTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -49,7 +61,7 @@ class TranslationRoundTripTest(unittest.TestCase):
         self.source, self.translation, self.output = (
             root / "source",
             root / "translation",
-            root / "output",
+            root / "output" / "rusLanguage",
         )
         self.source.mkdir()
         (self.source / "woh_a.jn").write_bytes(
@@ -74,8 +86,20 @@ class TranslationRoundTripTest(unittest.TestCase):
         woh_txt.apply(self.source)
         self.assertEqual(
             (self.output / "woh_a.jn").read_bytes(),
+            b"English|Japanese\r\nHI|\r\nBYE RU|",
+        )
+
+    def test_replacing_english_keeps_japanese_and_drops_the_other_variant(self):
+        woh_txt.carry(self.source)
+        (self.translation / "woh_a.txt").write_bytes(b"HELLO|HI\nBYE|BYE RU")
+        woh_txt.apply(self.source)
+        woh_txt.apply(self.source, replace_english=True)
+        english = self.output.with_name("engLanguage")
+        self.assertEqual(
+            (english / "woh_a.jn").read_bytes(),
             b"English|Japanese\r\nHI|KANA\r\nBYE RU|KANA2",
         )
+        self.assertFalse(self.output.exists())
 
     def test_apply_reads_txt_with_lf_or_crlf(self):
         woh_txt.carry(self.source)
@@ -87,7 +111,7 @@ class TranslationRoundTripTest(unittest.TestCase):
                 woh_txt.apply(self.source)
                 self.assertEqual(
                     (self.output / "woh_a.jn").read_bytes(),
-                    b"English|Japanese\r\nHI|KANA\r\nBYE RU|KANA2",
+                    b"English|Japanese\r\nHI|\r\nBYE RU|",
                 )
 
     def test_carry_keeps_translations_of_an_lf_txt(self):
@@ -99,6 +123,8 @@ class TranslationRoundTripTest(unittest.TestCase):
         )
 
     def test_untranslated_output_equal_to_source_is_not_recorded(self):
+        # only a file without a Japanese column can come out unchanged
+        (self.source / "woh_a.jn").write_bytes(b"HELLO\r\nBYE")
         woh_txt.carry(self.source)
         with mock.patch.object(common, "record_produced") as record:
             woh_txt.apply(self.source)

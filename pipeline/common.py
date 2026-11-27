@@ -8,12 +8,31 @@ import re
 import shutil
 import struct
 import sys
+import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 OUTPUT = ROOT / "output"
 TRANSLATION = ROOT / "translation"
-LANGUAGE = pathlib.PurePosixPath("language", "engLanguage")
+LANGUAGE = pathlib.PurePosixPath("language", "engLanguage")  # the game's originals
+# folders of languages the game ships; its ukrLanguage and turLanguage are only stubs, free to use
+SHIPPED = {f"{code}language" for code in ("chs", "cht", "eng", "fra", "ger", "jap", "kor", "pol")}
+
+
+def added_language(path):
+    """(button label, folder) of the language the patch adds, from language.toml."""
+    config = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    name, folder = config.get("name"), config.get("folder")
+    if not isinstance(name, str) or not name or "\0" in name:
+        raise SystemExit(f"{path.name}: `name` must be a non-empty string")
+    if not isinstance(folder, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", folder):
+        raise SystemExit(f"{path.name}: `folder` must be a folder name of Latin letters, digits, `_` and `-`")
+    if folder.casefold() in SHIPPED:
+        raise SystemExit(f"{path.name}: `folder` {folder} belongs to a language of the game")
+    return name, pathlib.PurePosixPath("language", folder)
+
+
+ADDED_NAME, ADDED = added_language(TRANSLATION / "language.toml")
 EXE = "worldofhorror.exe"
 DATA_WIN = "data.win"
 STEAM = (

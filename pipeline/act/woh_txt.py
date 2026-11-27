@@ -1,29 +1,22 @@
 """Keeps translation/*.txt as the translation source and builds .jn files from it.
 
-.jn format: one line "English|Japanese" per text line (woh_ui.jn also starts with a header line "English|Japanese").
-woh_ver.jn is plain text without a Japanese column: its English text is the part before the first "|" (the first line repeats the English after "|", which is not saved).
-txt format: one line "<eng>|<rus>" per text line of the .jn (header skipped), in the same order. An empty <rus> is written as an empty string.
-The separator is the first "|" in the line.
-Line endings: both formats are read with LF or CRLF and written CRLF, as the game's files and Windows checkouts of the txt files.
+.jn: "English|Japanese" per line (woh_ui.jn also has that header line; woh_ver.jn is plain text, English before the first "|").
+.txt: "<eng>|<rus>" per .jn text line, same order. Split at the first "|"; read LF or CRLF, written CRLF.
 
-carry: overwrite every txt from the untranslated .jn files in --source. Each new English line gets the Russian text
-  of the txt line with the same English. English lines no longer in the game are reported as removed.
-apply: write every translated .jn to output/language/engLanguage. The Japanese column and header come from the --source .jn files.
-  Lines are matched by English text. Fails if the txt's English text is missing from the source (run carry first);
-  warns if the txt lines are in a different order than in the .jn file. A source line without a txt entry takes its
-  translation from EXTRA_TRANSLATIONS (in this file), or keeps English; each such line, and each txt entry missing from the source, is a warning.
+carry: overwrite every txt from the original .jn files in --source, keeping translations by English text.
+apply: write output/language/<folder of language.toml>/*.jn with an empty Japanese column (--replace-english: engLanguage, column kept).
+  Fails on txt English missing from the source (run carry); warns on order differences and unmatched lines. A source line without
+  a txt entry takes EXTRA_TRANSLATIONS or stays English.
 
-The source files must be the game's originals: files written by this pipeline are rejected.
-
-Usage (usually `woh.py sync` and `woh.py build --no-exe --no-sprites`):
+Usage (usually `woh.py sync` / `woh.py build --no-exe --no-sprites`):
   python -I pipeline/act/woh_txt.py carry [--source DIR]
-  python -I pipeline/act/woh_txt.py apply [--source DIR]
-
+  python -I pipeline/act/woh_txt.py apply [--source DIR] [--replace-english]
 """
 
 import argparse
 import pathlib
 import re
+import shutil
 import sys
 from collections import defaultdict, deque
 
@@ -35,7 +28,7 @@ import common
 
 SEP = common.SEPARATOR
 LANGUAGE = common.TRANSLATION
-OUTPUT = common.OUTPUT / common.LANGUAGE
+OUTPUT = common.OUTPUT / common.ADDED
 SOURCE = common.STEAM / common.LANGUAGE
 EOL = "\r\n"
 EXTRA_TRANSLATIONS = {
@@ -111,7 +104,10 @@ def carry(source):
         )
 
 
-def apply(source):
+def apply(source, replace_english=False):
+    output = OUTPUT.with_name(common.LANGUAGE.name) if replace_english else OUTPUT
+    # a folder left by a build of another variant or language would still be packed
+    shutil.rmtree(OUTPUT.parent, ignore_errors=True)
     for src in sorted(source.glob("*.jn")):
         common.require_pristine(src)
         txt = LANGUAGE / src.with_suffix(".txt").name
@@ -150,7 +146,8 @@ def apply(source):
                 )
                 text = ""
             text = text or en  # not translated yet: keep the English
-            out.append(text if ja is None else f"{text}|{ja}")
+            japanese = ja if replace_english else ""
+            out.append(text if ja is None else f"{text}|{japanese}")
 
         for en, queue in pool.items():  # entries the source no longer has
             for _, ru in queue:
@@ -168,7 +165,7 @@ def apply(source):
                 file=sys.stderr,
             )
 
-        target = OUTPUT / src.name
+        target = output / src.name
         write_lines(target, out)
         # Untranslated output equals the original: recording it would make the game's own file look like pipeline output.
         if target.read_bytes() != src.read_bytes():
@@ -183,7 +180,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     for name, help_text in (
         ("carry", "update the txt files from the untranslated .jn files"),
-        ("apply", "write the translated .jn files to output/language/engLanguage"),
+        ("apply", "write the translated .jn files to output/language"),
     ):
         command = commands.add_parser(name, help=help_text)
         command.add_argument(
@@ -192,12 +189,18 @@ def main():
             default=SOURCE,
             help="folder with the untranslated .jn files (default: the Steam English folder)",
         )
+        if name == "apply":
+            command.add_argument(
+                "--replace-english",
+                action="store_true",
+                help="write over the English files (engLanguage) instead of the added language's folder",
+            )
     args = parser.parse_args()
 
     if args.command == "carry":
         carry(args.source)
     else:
-        apply(args.source)
+        apply(args.source, args.replace_english)
 
 
 if __name__ == "__main__":

@@ -2,15 +2,12 @@
 
 Usage: python -I pipeline/generate/classify_usage.py <targets.tsv> <uses.tsv> <compare function VA, hex> <usage.tsv> [strflow.tsv] [slots.tsv] [exe]
 
-uses.tsv is the `.uses.tsv` output of StringUses.java. The compare function is the one containing the string "Cannot compare unset
-variables" (resolve_helpers.py finds it). A text is `logic` when its value is passed to the compare function within the first six
-calls after loading, i.e. the code tests it against something (`if (x == "PREP")`). The other class, `not-compared-nearby`, does not prove safety:
-the value may be stored and checked in another script.
-With strflow.tsv (the `V` lines of Flow.java in strings mode: a comparison where one operand is a known number and there are no strings) comparisons with a number in the window do not count (`rolled` is loaded before the `language == 1…` checks but not compared).
-With slots.tsv (allslots.py) a text is also `logic` when a variable name ends in `_<text>`: the code builds the name by concatenation
-(`variable_global_set("status_" + name, …)` for `fearful`), and a substituted copy would leave `status_fearful` unset.
-With the exe a text is also `logic` when the code copies its slot into a static cell (`mov rax,[slot]; mov [static],rax`): YYC builds
-the `case` value table of a string `switch` that way (`draw_script_event_location`), and the comparison happens later through the table.
+A text is `logic` when:
+- it reaches the compare function within six calls after loading (uses.tsv from StringUses.java); compares with a known number do
+  not count (strflow.tsv from Flow.java);
+- a variable name ends in `_<text>`, so the name is built by concatenation, e.g. `status_` + `fearful` (slots.tsv from allslots.py);
+- its slot is copied into a static cell, as in the `case` table of a string `switch` (needs the exe).
+`not-compared-nearby` does not prove safety: another script may compare the stored value.
 """
 
 import collections

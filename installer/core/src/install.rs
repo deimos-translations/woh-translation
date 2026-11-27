@@ -48,6 +48,40 @@ pub fn verify(pack: &Pack, game: &Path) -> Result<Vec<(String, State)>> {
         .collect()
 }
 
+/// An earlier install (2.1, or the variant that replaces English) wrote the translation over English language files that
+/// this pack does not list: puts their `.orig` backups back. Only a file that still holds Cyrillic is replaced, so one a game update rewrote is left alone.
+fn restore_english(pack: &Pack, game: &Path, log: &mut dyn FnMut(&str)) -> Result<()> {
+    const FOLDER: &str = "language/engLanguage";
+    let Ok(items) = fs::read_dir(safe_path(game, FOLDER)?) else {
+        return Ok(());
+    };
+    for item in items {
+        let orig = item?.path();
+        let Some(name) = orig
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_suffix(".orig"))
+            .filter(|name| name.ends_with(".jn"))
+        else {
+            continue;
+        };
+        let relative = format!("{FOLDER}/{name}");
+        if pack.manifest.files.iter().any(|entry| entry.path == relative) {
+            continue;
+        }
+        let target = orig.with_file_name(name);
+        let translated = !target.is_file()
+            || String::from_utf8_lossy(&fs::read(&target)?)
+                .chars()
+                .any(|letter| ('\u{400}'..='\u{4ff}').contains(&letter));
+        if translated {
+            log(&format!("{relative}: восстановлен"));
+            fs::rename(&orig, &target)?;
+        }
+    }
+    Ok(())
+}
+
 /// Checks every file first and writes only when all of them can be written. Originals are kept as `<file>.orig`
 /// (never overwritten by a later install, so they stay the pristine files).
 pub fn install(pack: &Pack, game: &Path, log: &mut dyn FnMut(&str)) -> Result<()> {
@@ -63,6 +97,7 @@ pub fn install(pack: &Pack, game: &Path, log: &mut dyn FnMut(&str)) -> Result<()
             wrong.join(", ")
         );
     }
+    restore_english(pack, game, log)?;
     for (index, (entry, (_, state))) in pack.manifest.files.iter().zip(&states).enumerate() {
         if *state == State::Installed {
             log(&format!("{}: уже установлен", entry.path));
@@ -113,5 +148,5 @@ pub fn restore(pack: &Pack, game: &Path, log: &mut dyn FnMut(&str)) -> Result<()
             fs::remove_file(&target)?;
         }
     }
-    Ok(())
+    restore_english(pack, game, log)
 }

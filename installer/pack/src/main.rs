@@ -2,7 +2,7 @@
 //! usage: woh-pack --pristine DIR --built DIR --version TEXT --installer EXE --out FILE [--exclude PATH]
 //! `--exclude` leaves one file of the build folder out (a relative path, e.g. the changelog).
 //! `.exe`/`.win` files become bsdiff patches against the pristine file of the same relative path; other files are stored whole.
-//! Files identical to the pristine ones are left out.
+//! Every file of the build folder is packed, whatever the pristine folder holds.
 use anyhow::{Context, Result, bail};
 use qbsdiff::Bsdiff;
 use std::{
@@ -44,9 +44,6 @@ fn main() -> Result<()> {
         }
         let output = fs::read(&file)?;
         let original = fs::read(pristine.join(&relative)).ok();
-        if original.as_deref() == Some(&output[..]) {
-            continue;
-        }
         let patched = matches!(file.extension().and_then(|ext| ext.to_str()), Some("exe" | "win"));
         let (input_sha256, blob) = match (patched, original) {
             (true, Some(source)) => {

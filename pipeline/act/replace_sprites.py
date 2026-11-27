@@ -1,14 +1,10 @@
-"""Replaces sprite frames and font atlases in data.win with PNGs from two folders, matching by name.
+"""Replaces sprite frames (<sprite>_<frame>.png) and font atlases (<font>.png) in data.win through replace_sprites.csx.
 
-Each frame PNG must be named <sprite>_<frame>.png (as `woh.py extract` writes it). Files whose sprite or frame is missing from
-data.win are skipped with a message. Each frame PNG must be the padded bounding box of the frame it replaces (as in the export), and each font PNG (named <font>.png) must be the size of the atlas it replaces; otherwise the run fails.
-
-Runs replace_sprites.csx through UndertaleModCli and saves the result to --out.
+Unknown sprites and frames are skipped with a message. A frame must be the padded bounding box of the original (as exported) and a
+font the size of its atlas, otherwise the run fails.
 
 Usage:
   python -I pipeline/act/replace_sprites.py [--images DIR] [--fonts DIR] [--data DATA.WIN] [--out OUT.WIN] [--utmt UndertaleModCli.exe]
-
---data defaults to the Steam install. --utmt defaults to common.utmt_command(): the UTMT_CLI environment variable, then UndertaleModCli on PATH (UndertaleModCli.exe through wine on Linux).
 """
 
 import argparse

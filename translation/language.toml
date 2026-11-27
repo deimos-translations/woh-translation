@@ -1,0 +1,3 @@
+# The language the patched game adds (not used with --replace-english).
+name = "РУССКИЙ"        # label of its button in the options
+folder = "rusLanguage"  # its folder in the game's language/

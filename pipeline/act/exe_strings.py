@@ -1,13 +1,9 @@
-"""Reconciles the translation document translation/exe_strings.txt with this build's target list and writes a report of new exe texts.
+"""Reports differences between translation/exe_strings.txt (kept by hand, never changed here) and this build's targets.
 
 Usage: python -I pipeline/act/exe_strings.py <targets.tsv> <candidates.txt> [document]   (usually `woh.py sync`)
 
-The document is maintained by hand and contains only translatable strings: sync does not change it. Texts from the target list that are missing from the document are written to
-candidates.txt in the same format (`source|`), so that wanted lines can be moved into the document by hand (after a game update, or for found texts).
-
-Line format, escapes and the `!` mark: README.md, "Как заполнять `exe_strings.txt`". The first four lines (`DOOM`, `STA`, `REA`, `ALL`) are
-combat damage labels, not copies of strings in the exe, so an empty translation keeps the English text.
-Reports document lines with no copy in this build's code and lines without a translation.
+Writes targets missing from the document to candidates.txt as `source|`; reports document lines without a copy in the build or
+without a translation. Line format: README.md, "Как заполнять `exe_strings.txt`".
 """
 
 import pathlib

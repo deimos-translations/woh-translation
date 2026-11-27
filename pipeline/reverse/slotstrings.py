@@ -13,7 +13,8 @@ import common
 BASE = 0x140000000
 
 
-def load(path, target=None, literal_addresses=False):
+def initializers(path, target=None):
+    """[(slot VA, literal VA, VA of the lea that loads the literal, text)] of every startup string initializer."""
     d = pathlib.Path(path).read_bytes()
     secs = common.pe_sections(d)
 
@@ -27,7 +28,7 @@ def load(path, target=None, literal_addresses=False):
     _, text_rva, text_size, text_raw = secs[".text"]
     code = d[text_raw : text_raw + text_size]
     tva = BASE + text_rva
-    out = {}
+    out = []
     pat = re.compile(
         rb"\x48\x8d([\x0d\x15])(....)\x48\x8d([\x0d\x15])(....)\xe8(....)", re.DOTALL
     )
@@ -46,14 +47,21 @@ def load(path, target=None, literal_addresses=False):
             continue
         r1 = struct.unpack("<i", m.group(2))[0] + a + 7
         r2 = struct.unpack("<i", m.group(4))[0] + a + 14
-        slot, lit = (r1, r2) if m.group(1) == b"\x0d" else (r2, r1)
+        slot, lit, lea = (r1, r2, a + 7) if m.group(1) == b"\x0d" else (r2, r1, a)
         o = off(lit)
         if o is None:
             continue
-        out[lit if literal_addresses else slot] = d[o : d.index(b"\0", o)].decode(
-            "utf-8", "replace"
+        out.append(
+            (slot, lit, lea, d[o : d.index(b"\0", o)].decode("utf-8", "replace"))
         )
     return out
+
+
+def load(path, target=None, literal_addresses=False):
+    return {
+        (literal if literal_addresses else slot): text
+        for slot, literal, _lea, text in initializers(path, target)
+    }
 
 
 if __name__ == "__main__":
